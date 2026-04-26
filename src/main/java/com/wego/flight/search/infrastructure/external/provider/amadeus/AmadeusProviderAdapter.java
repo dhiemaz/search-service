@@ -13,6 +13,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import static net.logstash.logback.argument.StructuredArguments.kv;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -29,12 +31,22 @@ public class AmadeusProviderAdapter implements FlightSearchProviderPort {
 
     @Override
     public List<FlightOption> search(SearchCriteria criteria) {
+        log.info("Calling Amadeus API",
+                kv("provider", PROVIDER_NAME),
+                kv("origin", criteria.getOrigin()),
+                kv("destination", criteria.getDestination()));
+
         AmadeusFlightResponse response = amadeusClient.searchFlights(criteria);
 
         List<FlightOption> options = new ArrayList<>();
         for (AmadeusFlightOffer offer : response.getData()) {
             options.add(mapToFlightOption(offer));
         }
+
+        log.info("Amadeus API response mapped",
+                kv("provider", PROVIDER_NAME),
+                kv("offersReturned", options.size()));
+
         return options;
     }
 

@@ -9,5 +9,6 @@ target/
 *.iml
 *.ipr
 .DS_Store
+logs/
 docker-compose.yml
 Dockerfile

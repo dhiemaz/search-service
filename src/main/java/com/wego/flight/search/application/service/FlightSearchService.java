@@ -17,6 +17,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
+import static net.logstash.logback.argument.StructuredArguments.kv;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -42,6 +44,8 @@ public class FlightSearchService implements FlightSearchUseCase {
         List<String> providersQueried = providers.stream()
                 .map(FlightSearchProviderPort::getProviderName)
                 .toList();
+
+        log.info("Querying flight providers", kv("providers", providersQueried));
 
         List<String> providersResponded = new ArrayList<>();
         List<FlightOption> allOptions = new ArrayList<>();
@@ -71,6 +75,12 @@ public class FlightSearchService implements FlightSearchUseCase {
             allOptions.addAll(result.options());
         }
 
+        log.info("Provider results aggregated",
+                kv("totalOptions", allOptions.size()),
+                kv("providersResponded", providersResponded),
+                kv("warningsCount", warnings.size()));
+
+        int beforeFilter = allOptions.size();
         allOptions = applyFilters(allOptions, criteria);
         calculateRankingScores(allOptions);
         allOptions.sort(Comparator.comparingDouble(FlightOption::getRankingScore).reversed());
@@ -78,6 +88,10 @@ public class FlightSearchService implements FlightSearchUseCase {
         if (criteria.getMaxResults() != null && allOptions.size() > criteria.getMaxResults()) {
             allOptions = allOptions.subList(0, criteria.getMaxResults());
         }
+
+        log.info("Results filtered and ranked",
+                kv("beforeFilter", beforeFilter),
+                kv("afterFilter", allOptions.size()));
 
         long executionTime = System.currentTimeMillis() - startTime;
 

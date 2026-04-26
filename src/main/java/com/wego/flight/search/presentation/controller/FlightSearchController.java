@@ -12,12 +12,17 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import static net.logstash.logback.argument.StructuredArguments.kv;
+
+@Slf4j
 @RestController
 @RequestMapping("/api/v1/flights")
 @RequiredArgsConstructor
@@ -35,9 +40,34 @@ public class FlightSearchController {
     })
     @PostMapping("/search")
     public ResponseEntity<FlightSearchResponse> search(@Valid @RequestBody FlightSearchRequest request) {
-        FlightSearchCommand command = mapper.toCommand(request);
-        SearchResult result = flightSearchUseCase.search(command);
-        FlightSearchResponse response = mapper.toResponse(result);
-        return ResponseEntity.ok(response);
+        MDC.put("origin", request.getOrigin());
+        MDC.put("destination", request.getDestination());
+
+        try {
+            log.info("Flight search request received",
+                    kv("tripType", request.getTripType()),
+                    kv("departureDate", request.getDepartureDate()),
+                    kv("cabinClass", request.getCabinClass()),
+                    kv("adults", request.getPassengers().getAdults()),
+                    kv("children", request.getPassengers().getChildren()),
+                    kv("infants", request.getPassengers().getInfants()));
+
+            FlightSearchCommand command = mapper.toCommand(request);
+            SearchResult result = flightSearchUseCase.search(command);
+            FlightSearchResponse response = mapper.toResponse(result);
+
+            MDC.put("searchId", result.getSearchId());
+
+            log.info("Flight search completed",
+                    kv("resultsCount", result.getResults().size()),
+                    kv("providersQueried", result.getMetadata().getProvidersQueried()),
+                    kv("providersResponded", result.getMetadata().getProvidersResponded()),
+                    kv("executionTimeMs", result.getMetadata().getSearchExecutionTimeMs()),
+                    kv("warnings", result.getMetadata().getWarnings()));
+
+            return ResponseEntity.ok(response);
+        } finally {
+            MDC.clear();
+        }
     }
 }

@@ -41,5 +41,8 @@ build/
 ### Environment ###
 .env
 
+### Logs ###
+logs/
+
 ### Claude Code ###
 .claude/

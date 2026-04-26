@@ -16,6 +16,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import static net.logstash.logback.argument.StructuredArguments.kv;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -32,12 +34,22 @@ public class SabreProviderAdapter implements FlightSearchProviderPort {
 
     @Override
     public List<FlightOption> search(SearchCriteria criteria) {
+        log.info("Calling Sabre API",
+                kv("provider", PROVIDER_NAME),
+                kv("origin", criteria.getOrigin()),
+                kv("destination", criteria.getDestination()));
+
         SabreFlightResponse response = sabreClient.searchFlights(criteria);
 
         List<FlightOption> options = new ArrayList<>();
         for (SabreItinerary itinerary : response.getGroupedItineraryResponse()) {
             options.add(mapToFlightOption(itinerary));
         }
+
+        log.info("Sabre API response mapped",
+                kv("provider", PROVIDER_NAME),
+                kv("offersReturned", options.size()));
+
         return options;
     }
 
