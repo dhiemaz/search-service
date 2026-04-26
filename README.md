@@ -4,6 +4,78 @@ A flight search aggregation API that queries multiple GDS (Global Distribution S
 
 ---
 
+## Quick Start
+
+Get the app running in 3 commands:
+
+```bash
+# 1. Clone and enter the project
+git clone <repo-url> && cd search-service
+
+# 2. Start PostgreSQL + app (uses stub providers, no API keys needed)
+docker compose up -d
+
+# 3. Search for flights
+curl -s -X POST http://localhost:8080/api/v1/flights/search \
+  -H "Content-Type: application/json" \
+  -d '{
+    "origin": "JFK",
+    "destination": "LAX",
+    "departureDate": "2026-07-15",
+    "tripType": "ONE_WAY",
+    "passengers": { "adults": 1 },
+    "cabinClass": "ECONOMY"
+  }' | python3 -m json.tool
+```
+
+The response includes flights from both providers (Amadeus + Sabre stubs), ranked by a composite score. Check `X-Trace-Id` in the response header for log correlation.
+
+**Explore the API:** Open http://localhost:8080/swagger-ui/index.html for interactive docs.
+
+**Run tests locally:**
+
+```bash
+mvn test        # 71 unit tests across all layers
+```
+
+**Stop everything:**
+
+```bash
+docker compose down -v
+```
+
+> **No external API keys required.** The app starts with `stub` profile by default, which uses built-in stub providers that simulate realistic GDS behavior (latency, failures, cabin pricing).
+
+---
+
+## Understanding the Codebase
+
+If you're reviewing this project, here's a suggested reading order:
+
+1. **Start with the domain** — `domain/model/` contains pure business entities with no framework dependencies. `SearchCriteria` → `FlightOption` → `SearchResult` tells you what the system does.
+
+2. **Read the service** — `application/service/FlightSearchService.java` is the core orchestration: validate airports, fan out to providers, filter, rank, return. This is where the business logic lives.
+
+3. **Compare two providers** — Look at `AmadeusProviderAdapter` and `SabreProviderAdapter` side by side. They implement the same port but handle completely different response structures. This is why hexagonal architecture matters here.
+
+4. **Check the tests** — `FlightSearchServiceTest.java` covers the most critical behavior (aggregation, filtering, ranking, fault tolerance). The test names read like a specification.
+
+5. **Look for "why" comments** — Comments in this codebase explain reasoning, not what the code does. Search for `// ` in the service, adapters, and config classes.
+
+### Project Structure at a Glance
+
+```
+src/main/java/com/wego/flight/search/
+├── domain/          Pure business models — no Spring, no JPA, no HTTP
+├── application/     Use cases and ports — orchestration logic
+├── infrastructure/  Spring, JPA, external APIs — frameworks live here
+└── presentation/    REST API — controllers, DTOs, validation, error handling
+```
+
+**Dependency rule:** Inner layers never import outer layers. `domain/` has zero Spring imports. `application/` depends only on `domain/`. This is enforced by package structure, not tooling.
+
+---
+
 ## Table of Contents
 
 - [System Requirements](#system-requirements)
@@ -138,20 +210,6 @@ HTTP Response
 
 ## Design Decisions
 
-Key architectural and technology choices made during development, with rationale.
-
-| # | Decision | Key Rationale |
-|---|---|---|
-| 1 | Clean Architecture (Hexagonal) | Decouple business logic from provider API shapes |
-| 2 | Concurrent provider querying | Latency = max(providers), not sum(providers) |
-| 3 | Stub clients over mocks | Exercise full adapter mapping without paid API credentials |
-| 4 | Composite ranking (40/30/30) | Users want best value, not just cheapest |
-| 5 | Caffeine over Valkey | 16 static rows don't need a distributed cache |
-| 6 | Structured JSON logging | Machine-parseable for log aggregation tools |
-| 7 | Trace ID at servlet filter | Covers all responses including errors and 404s |
-| 8 | OWASP in Docker build | Catch vulnerable deps before image is pushed |
-| 9 | Multi-stage Docker build (5 stages) | Layer caching + minimal runtime image |
-
 ### 1. Clean Architecture (Hexagonal / Ports & Adapters)
 
 **Decision:** Organize the codebase into domain, application, infrastructure, and presentation layers with strict dependency rules — inner layers never depend on outer layers.
@@ -225,6 +283,23 @@ Key architectural and technology choices made during development, with rationale
 **Why:** Each stage serves a specific purpose and enables Docker layer caching. Dependencies are cached by `pom.xml` hash — source code changes don't re-download deps. The runtime image uses `eclipse-temurin:21-jre` (no compiler, no Maven, no source code), minimizing attack surface and image size.
 
 **Trade-off:** More stages mean a longer Dockerfile. The benefit is that `docker build` on source-only changes skips the deps stage entirely, and the final image is as small as possible.
+
+
+### Design and Decision Summary :
+
+Key architectural and technology choices made during development, with rationale.
+
+| # | Decision | Key Rationale |
+|---|---|---|
+| 1 | Clean Architecture (Hexagonal) | Decouple business logic from provider API shapes |
+| 2 | Concurrent provider querying | Latency = max(providers), not sum(providers) |
+| 3 | Stub clients over mocks | Exercise full adapter mapping without paid API credentials |
+| 4 | Composite ranking (40/30/30) | Users want best value, not just cheapest |
+| 5 | Caffeine over Valkey | 16 static rows don't need a distributed cache |
+| 6 | Structured JSON logging | Machine-parseable for log aggregation tools |
+| 7 | Trace ID at servlet filter | Covers all responses including errors and 404s |
+| 8 | OWASP in Docker build | Catch vulnerable deps before image is pushed |
+| 9 | Multi-stage Docker build (5 stages) | Layer caching + minimal runtime image |
 
 ---
 
