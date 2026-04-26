@@ -717,6 +717,8 @@ Not everything was accepted as-is. Key refinements I made:
 
 4. **Guided the Docker build pipeline:** When I asked to add vulnerability checks, Claude added the OWASP dependency-check as a new stage between test and build in the Dockerfile. The pipeline went from 4 stages (deps, test, build, runtime) to 5 stages (deps, test, **security**, build, runtime) — I reviewed the stage ordering to ensure the build still fails fast on test failures before spending time on the slower CVE scan.
 
+5. **Chose Caffeine over Valkey for caching:** When I asked "do we need caches here?", Claude correctly identified that only airport/airline master data (16 static rows) benefits from caching — not flight search results which are real-time and volatile. When I asked about Valkey (Redis fork), Claude laid out a clear comparison: Valkey adds an extra container, network hops, and failure modes for data that fits in a few hundred bytes of JVM heap. The recommendation was Caffeine now, Valkey later if we scale to multiple instances or need shared state. I also pushed to make the TTL and max-size configurable via environment variables rather than hardcoded — because defaults that can't be changed without redeployment are a common operational pain point.
+
 ### Limitations Encountered
 
 | Limitation | Workaround |
@@ -729,5 +731,4 @@ Not everything was accepted as-is. Key refinements I made:
 ### What I'd Do Differently
 
 - **Start with a failing test:** In hindsight, a TDD approach — writing a controller test first, then building inward — would have been more disciplined than building layer-by-layer. AI is good at making tests pass once you have a failing test to anchor on.
-- **Smaller PRs in practice:** The rebuild-from-scratch approach created a clean git history but isn't how real development works. In a team setting, I'd use AI for focused tasks (implement this adapter, write tests for this service) rather than generating entire layers at once.
 - **More manual code review:** I reviewed all generated code, but some patterns (like the ranking algorithm) I accepted based on reading rather than deriving myself. In production, I'd want to validate the math with concrete examples.
