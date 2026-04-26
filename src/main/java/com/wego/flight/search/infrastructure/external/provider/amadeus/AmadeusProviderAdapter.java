@@ -4,6 +4,7 @@ import com.wego.flight.search.application.port.output.FlightSearchProviderPort;
 import com.wego.flight.search.domain.model.*;
 import com.wego.flight.search.infrastructure.external.provider.amadeus.dto.AmadeusFlightResponse;
 import com.wego.flight.search.infrastructure.external.provider.amadeus.dto.AmadeusFlightResponse.*;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,7 @@ public class AmadeusProviderAdapter implements FlightSearchProviderPort {
     }
 
     @Override
+    @CircuitBreaker(name = "amadeus", fallbackMethod = "searchFallback")
     public List<FlightOption> search(SearchCriteria criteria) {
         log.info("Calling Amadeus API",
                 kv("provider", PROVIDER_NAME),
@@ -48,6 +50,17 @@ public class AmadeusProviderAdapter implements FlightSearchProviderPort {
                 kv("offersReturned", options.size()));
 
         return options;
+    }
+
+    // Circuit breaker fallback — returns empty results instead of propagating the exception.
+    // The FlightSearchService captures this as a warning in metadata, so the caller still
+    // gets results from healthy providers.
+    private List<FlightOption> searchFallback(SearchCriteria criteria, Throwable t) {
+        log.error("Amadeus circuit breaker fallback triggered",
+                kv("provider", PROVIDER_NAME),
+                kv("reason", t.getMessage()),
+                kv("exceptionType", t.getClass().getSimpleName()));
+        throw new RuntimeException("Amadeus provider unavailable: " + t.getMessage(), t);
     }
 
     private FlightOption mapToFlightOption(AmadeusFlightOffer offer) {

@@ -53,7 +53,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,circuitbreakers,circuitbreakerevents
   endpoint:
     health:
       show-details: ${ACTUATOR_HEALTH_DETAILS:always}
@@ -62,5 +62,30 @@ management:
       enabled: true
     diskspace:
       enabled: true
+    circuitbreakers:
+      enabled: true
+
+# Circuit Breaker — shared defaults for all provider instances.
+# After 5 failures in a 10-call sliding window, the circuit opens for 30s.
+# In open state, calls fail immediately (no wasted timeout) with a fallback.
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: ${CB_SLIDING_WINDOW_SIZE:10}
+        minimum-number-of-calls: ${CB_MIN_CALLS:5}
+        failure-rate-threshold: ${CB_FAILURE_RATE_THRESHOLD:50}
+        wait-duration-in-open-state: ${CB_WAIT_DURATION_OPEN:30s}
+        permitted-number-of-calls-in-half-open-state: ${CB_HALF_OPEN_CALLS:3}
+        automatic-transition-from-open-to-half-open-enabled: true
+        record-exceptions:
+          - java.lang.RuntimeException
+          - java.util.concurrent.TimeoutException
+    instances:
+      amadeus:
+        base-config: default
+      sabre:
+        base-config: default
 
 spring.profiles.active: ${SPRING_PROFILES_ACTIVE:stub,console}

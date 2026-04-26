@@ -8,6 +8,7 @@ import com.wego.flight.search.domain.model.PricingInfo;
 import com.wego.flight.search.domain.model.SearchCriteria;
 import com.wego.flight.search.infrastructure.external.provider.sabre.dto.SabreFlightResponse;
 import com.wego.flight.search.infrastructure.external.provider.sabre.dto.SabreFlightResponse.*;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -33,6 +34,7 @@ public class SabreProviderAdapter implements FlightSearchProviderPort {
     }
 
     @Override
+    @CircuitBreaker(name = "sabre", fallbackMethod = "searchFallback")
     public List<FlightOption> search(SearchCriteria criteria) {
         log.info("Calling Sabre API",
                 kv("provider", PROVIDER_NAME),
@@ -51,6 +53,14 @@ public class SabreProviderAdapter implements FlightSearchProviderPort {
                 kv("offersReturned", options.size()));
 
         return options;
+    }
+
+    private List<FlightOption> searchFallback(SearchCriteria criteria, Throwable t) {
+        log.error("Sabre circuit breaker fallback triggered",
+                kv("provider", PROVIDER_NAME),
+                kv("reason", t.getMessage()),
+                kv("exceptionType", t.getClass().getSimpleName()));
+        throw new RuntimeException("Sabre provider unavailable: " + t.getMessage(), t);
     }
 
     private FlightOption mapToFlightOption(SabreItinerary itinerary) {
