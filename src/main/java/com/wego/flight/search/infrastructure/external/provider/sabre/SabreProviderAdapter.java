@@ -1,0 +1,103 @@
+package com.wego.flight.search.infrastructure.external.provider.sabre;
+
+import com.wego.flight.search.application.port.output.FlightSearchProviderPort;
+import com.wego.flight.search.domain.model.FlightOption;
+import com.wego.flight.search.domain.model.FlightSegment;
+import com.wego.flight.search.domain.model.PassengerPricing;
+import com.wego.flight.search.domain.model.PricingInfo;
+import com.wego.flight.search.domain.model.SearchCriteria;
+import com.wego.flight.search.infrastructure.external.provider.sabre.dto.SabreFlightResponse;
+import com.wego.flight.search.infrastructure.external.provider.sabre.dto.SabreFlightResponse.*;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class SabreProviderAdapter implements FlightSearchProviderPort {
+
+    private static final String PROVIDER_NAME = "sabre";
+
+    private final SabreClient sabreClient;
+
+    @Override
+    public String getProviderName() {
+        return PROVIDER_NAME;
+    }
+
+    @Override
+    public List<FlightOption> search(SearchCriteria criteria) {
+        SabreFlightResponse response = sabreClient.searchFlights(criteria);
+
+        List<FlightOption> options = new ArrayList<>();
+        for (SabreItinerary itinerary : response.getGroupedItineraryResponse()) {
+            options.add(mapToFlightOption(itinerary));
+        }
+        return options;
+    }
+
+    private FlightOption mapToFlightOption(SabreItinerary itinerary) {
+        List<FlightSegment> segments = new ArrayList<>();
+        for (SabreLeg leg : itinerary.getLegs()) {
+            for (SabreSchedule schedule : leg.getSchedules()) {
+                segments.add(mapToSegment(schedule));
+            }
+        }
+
+        PricingInfo pricing = mapToPricing(itinerary.getPricingInformation());
+
+        return FlightOption.builder()
+                .segments(segments)
+                .pricing(pricing)
+                .providers(List.of(PROVIDER_NAME))
+                .build();
+    }
+
+    private FlightSegment mapToSegment(SabreSchedule schedule) {
+        return FlightSegment.builder()
+                .carrier(schedule.getCarrier())
+                .flightNumber(schedule.getFlightNumber())
+                .departureAirport(schedule.getDeparture().getAirport())
+                .arrivalAirport(schedule.getArrival().getAirport())
+                .departureTime(schedule.getDeparture().getDateTime())
+                .arrivalTime(schedule.getArrival().getDateTime())
+                .duration(Duration.parse(schedule.getElapsedTime()))
+                .aircraftType(schedule.getEquipment().getName())
+                .build();
+    }
+
+    private PricingInfo mapToPricing(SabrePricingInformation pricingInfo) {
+        SabreFare fare = pricingInfo.getFare();
+
+        List<PassengerPricing> breakdown = new ArrayList<>();
+        for (SabrePassengerFare pf : fare.getPassengerFares()) {
+            breakdown.add(new PassengerPricing(
+                    mapPassengerType(pf.getPassengerType()),
+                    pf.getPassengerCount(),
+                    pf.getFarePerPassenger()
+            ));
+        }
+
+        return PricingInfo.builder()
+                .totalPrice(fare.getTotalFare())
+                .currency(fare.getCurrencyCode())
+                .passengerBreakdown(breakdown)
+                .taxes(fare.getTotalTax())
+                .fees(fare.getTotalFees())
+                .build();
+    }
+
+    private String mapPassengerType(String sabreType) {
+        return switch (sabreType) {
+            case "ADT" -> "ADULT";
+            case "CNN" -> "CHILD";
+            case "INF" -> "INFANT";
+            default -> sabreType;
+        };
+    }
+}
