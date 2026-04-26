@@ -48,4 +48,19 @@ cache:
   ttl-minutes: ${CACHE_TTL_MINUTES:60}
   max-size: ${CACHE_MAX_SIZE:100}
 
+# Actuator — expose health and info endpoints only (no sensitive data)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: ${ACTUATOR_HEALTH_DETAILS:always}
+  health:
+    db:
+      enabled: true
+    diskspace:
+      enabled: true
+
 spring.profiles.active: ${SPRING_PROFILES_ACTIVE:stub,console}
