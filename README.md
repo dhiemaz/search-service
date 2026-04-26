@@ -2,6 +2,35 @@
 
 A flight search aggregation API that queries multiple GDS (Global Distribution System) providers concurrently, merges their responses, and returns ranked results. Built with **Spring Boot 3.3** and **Clean Architecture** (Hexagonal / Ports & Adapters).
 
+
+## Table of Contents
+
+- [System Requirements](#system-requirements)
+- [Quick Start](#quick-start)
+- [Architecture](#architecture)
+- [External Provider Integration](#external-provider-integration)
+- [How to Build](#how-to-build)
+- [How to Run](#how-to-run)
+- [Configuration](#configuration)
+- [Swagger / OpenAPI](#swagger--openapi)
+- [API Reference](#api-reference)
+- [Sample Request & Response](#sample-request--response)
+- [Design Decisions](#design-decisions)
+- [AI Tool Usage](#ai-tool-usage)
+
+---
+
+## System Requirements
+
+| Requirement       | Version       |
+|-------------------|---------------|
+| Java (JDK)        | 21+           |
+| Maven             | 3.9+          |
+| PostgreSQL        | 16+           |
+| Docker            | 20.10+        |
+| Docker Compose    | 2.0+          |
+| Podman (optional) | 4.0+          |
+
 ---
 
 ## Quick Start
@@ -73,35 +102,6 @@ src/main/java/com/wego/flight/search/
 ```
 
 **Dependency rule:** Inner layers never import outer layers. `domain/` has zero Spring imports. `application/` depends only on `domain/`. This is enforced by package structure, not tooling.
-
----
-
-## Table of Contents
-
-- [System Requirements](#system-requirements)
-- [Architecture](#architecture)
-- [External Provider Integration](#external-provider-integration)
-- [How to Build](#how-to-build)
-- [How to Run](#how-to-run)
-- [Configuration](#configuration)
-- [Swagger / OpenAPI](#swagger--openapi)
-- [API Reference](#api-reference)
-- [Sample Request & Response](#sample-request--response)
-- [Design Decisions](#design-decisions)
-- [AI Tool Usage](#ai-tool-usage)
-
----
-
-## System Requirements
-
-| Requirement       | Version       |
-|-------------------|---------------|
-| Java (JDK)        | 21+           |
-| Maven             | 3.9+          |
-| PostgreSQL        | 16+           |
-| Docker            | 20.10+        |
-| Docker Compose    | 2.0+          |
-| Podman (optional) | 4.0+          |
 
 ---
 
@@ -284,10 +284,27 @@ HTTP Response
 
 **Trade-off:** More stages mean a longer Dockerfile. The benefit is that `docker build` on source-only changes skips the deps stage entirely, and the final image is as small as possible.
 
+### 10. Resilience4j Circuit Breaker on Provider Adapters
 
-### Design and Decision Summary :
+**Decision:** Add Resilience4j circuit breakers to `AmadeusProviderAdapter` and `SabreProviderAdapter` only — not to database calls or internal services.
 
-Key architectural and technology choices made during development, with rationale.
+**Why:** Without a circuit breaker, a dead provider costs 5 seconds (timeout) on every single search request. With a circuit breaker, after 5 consecutive failures in a 10-call window, the circuit opens and subsequent calls fail immediately (0ms) for a 30-second cooldown. Then 3 probe calls test if the provider has recovered. This protects the system from wasting resources on a known-dead provider.
+
+**Why only provider adapters?** Database calls are local infrastructure protected by connection pooling and already cached via Caffeine. Circuit breakers add value on **remote, unreliable calls with unpredictable latency** — which is exactly what GDS provider APIs are.
+
+**Why Resilience4j over alternatives?** Netflix Hystrix is deprecated (no Spring Boot 3/Java 21 support). Spring Cloud Circuit Breaker is just an abstraction that delegates to Resilience4j anyway. Alibaba Sentinel is powerful but overkill for two provider integrations. Resilience4j is lightweight, modular, and the de facto standard in the Spring ecosystem.
+
+**Trade-off:** Circuit breaker state is per-instance (in-memory). In a multi-instance deployment, each instance tracks failures independently — one instance's circuit may be open while another's is closed. For GDS providers this is acceptable since failures are typically systemic (provider-wide outages), not instance-specific.
+
+### 11. Spring Actuator Health Endpoint
+
+**Decision:** Expose `/actuator/health` with DB, disk space, and circuit breaker checks. Used as Docker healthcheck for the app container.
+
+**Why:** A health endpoint enables container orchestrators (Docker Compose, Kubernetes) to detect when the app is unhealthy and restart it. Including circuit breaker state in health means an operator can see at a glance if a provider is being circuit-broken. The 30-second `start_period` in docker-compose gives the JVM time to boot before health checks begin.
+
+**Trade-off:** Only `health`, `info`, `circuitbreakers`, and `circuitbreakerevents` are exposed — no sensitive endpoints like `env` or `beans`. `show-details: always` is appropriate for internal services; for public-facing APIs you'd set it to `when_authorized`.
+
+### Design and Decision Summary
 
 | # | Decision | Key Rationale |
 |---|---|---|
@@ -300,6 +317,8 @@ Key architectural and technology choices made during development, with rationale
 | 7 | Trace ID at servlet filter | Covers all responses including errors and 404s |
 | 8 | OWASP in Docker build | Catch vulnerable deps before image is pushed |
 | 9 | Multi-stage Docker build (5 stages) | Layer caching + minimal runtime image |
+| 10 | Resilience4j circuit breaker | Stop calling dead providers — fail fast instead of waiting 5s per request |
+| 11 | Actuator health endpoint | Container orchestrator can detect and restart unhealthy instances |
 
 ---
 
@@ -582,6 +601,45 @@ Once the application is running, access the interactive API documentation at:
 | Swagger UI   | http://localhost:8080/swagger-ui/index.html   |
 | OpenAPI JSON | http://localhost:8080/v3/api-docs             |
 | OpenAPI YAML | http://localhost:8080/v3/api-docs.yaml        |
+
+---
+
+## Health Check & Monitoring
+
+The application exposes health and monitoring endpoints via Spring Boot Actuator.
+
+| Endpoint | Description |
+|---|---|
+| `GET /actuator/health` | Overall health status — checks DB connectivity, disk space, and circuit breaker states |
+| `GET /actuator/info` | Application info metadata |
+| `GET /actuator/circuitbreakers` | Current state of all circuit breakers (CLOSED/OPEN/HALF_OPEN) |
+| `GET /actuator/circuitbreakerevents` | Recent circuit breaker state transitions and failure events |
+
+### Health Response Example
+
+```json
+{
+  "status": "UP",
+  "components": {
+    "circuitBreakers": {
+      "status": "UP",
+      "details": {
+        "amadeus": { "state": "CLOSED", "failureRate": "0%" },
+        "sabre": { "state": "CLOSED", "failureRate": "0%" }
+      }
+    },
+    "db": {
+      "status": "UP",
+      "details": { "database": "PostgreSQL", "validationQuery": "isValid()" }
+    },
+    "diskSpace": {
+      "status": "UP"
+    }
+  }
+}
+```
+
+The app container in `docker-compose.yml` uses `/actuator/health` as its healthcheck with a 30-second start period for JVM warmup.
 
 ---
 
@@ -872,6 +930,8 @@ Short, specific prompts with clear constraints produced better results than vagu
 | **71 unit tests** | Generated comprehensive test coverage across all layers in a single pass — testing happy paths, edge cases (unknown airports, same origin-destination), filtering logic, ranking algorithm bounds, provider failure handling, and MockMvc controller validation |
 | **Logback configuration** | Produced a multi-profile logback-spring.xml with four output modes (JSON console, JSON rolling file, both, plain text) and MDC-based structured fields — would have taken significant trial-and-error to get right manually |
 | **Trace ID propagation** | Implemented a servlet filter approach (rather than interceptor) ensuring trace ID appears in all responses including error responses, with MDC integration so every log line includes it automatically |
+| **Health endpoint setup** | When I asked to add a healthcheck, Claude added Spring Actuator with DB and disk space checks, configured it to expose only safe endpoints (health, info), and wired it into docker-compose as the app container's healthcheck with a 30-second start period for JVM warmup — a detail I wouldn't have thought to add |
+| **Circuit breaker integration** | I asked Claude to identify which components need circuit breakers. It correctly analyzed the architecture and recommended only the two provider adapters (external GDS calls), not database adapters (local, cached). When I asked to compare circuit breaker libraries, Claude produced a detailed comparison of Resilience4j vs Netflix Hystrix vs Spring Cloud Circuit Breaker vs Alibaba Sentinel — covering maintenance status, Spring Boot 3 compatibility, and right-sizing for our use case. The implementation included per-provider circuit breaker instances, configurable thresholds via env vars, actuator monitoring endpoints, and fallback methods that re-throw to integrate with the existing FlightSearchService warning system |
 
 ### Evaluating & Refining AI Suggestions
 
@@ -882,7 +942,9 @@ Not everything was accepted as-is. Key refinements I made:
 
 3. add **Guided the Docker build pipeline:** When I asked to add vulnerability checks, Claude added the OWASP dependency-check as a new stage between test and build in the Dockerfile. The pipeline went from 4 stages (deps, test, build, runtime) to 5 stages (deps, test, **security**, build, runtime) — I reviewed the stage ordering to ensure the build still fails fast on test failures before spending time on the slower CVE scan.
 
-4. **Chose Caffeine over Valkey for caching:** When I asked "do we need caches here?", Claude correctly identified that only airport/airline master data (16 static rows) benefits from caching — not flight search results which are real-time and volatile. When I asked about Valkey (Redis fork), Claude laid out a clear comparison: Valkey adds an extra container, network hops, and failure modes for data that fits in a few hundred bytes of JVM heap. The recommendation was Caffeine now, Valkey later if we scale to multiple instances or need shared state. I also pushed to make the TTL and max-size configurable via environment variables rather than hardcoded — because defaults that can't be changed without redeployment are a common operational pain point.
+4. **Evaluated circuit breaker libraries before choosing:** When I asked to add a circuit breaker, I didn't accept the first suggestion. I asked Claude to compare Resilience4j vs Netflix Hystrix vs Spring Cloud Circuit Breaker vs Alibaba Sentinel. The comparison revealed Hystrix is deprecated (no Spring Boot 3 support), Spring Cloud CB is just an abstraction over Resilience4j, and Sentinel is overkill for two providers. This validated Resilience4j as the right choice — but the decision was mine, informed by the comparison, not blindly delegated.
+
+5. **Chose Caffeine over Valkey for caching:** When I asked "do we need caches here?", Claude correctly identified that only airport/airline master data (16 static rows) benefits from caching — not flight search results which are real-time and volatile. When I asked about Valkey (Redis fork), Claude laid out a clear comparison: Valkey adds an extra container, network hops, and failure modes for data that fits in a few hundred bytes of JVM heap. The recommendation was Caffeine now, Valkey later if we scale to multiple instances or need shared state. I also pushed to make the TTL and max-size configurable via environment variables rather than hardcoded — because defaults that can't be changed without redeployment are a common operational pain point.
 
 ### Limitations Encountered
 
