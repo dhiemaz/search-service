@@ -10,6 +10,7 @@
     <!-- JSON Console Appender -->
     <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <includeMdcKeyName>traceId</includeMdcKeyName>
             <includeMdcKeyName>searchId</includeMdcKeyName>
             <includeMdcKeyName>origin</includeMdcKeyName>
             <includeMdcKeyName>destination</includeMdcKeyName>
@@ -25,7 +26,7 @@
     <!-- Plain Console Appender (for local dev readability) -->
     <appender name="PLAIN_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - [%X{searchId}] %msg%n</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - [%X{traceId}] %msg%n</pattern>
         </encoder>
     </appender>
 
@@ -39,6 +40,7 @@
             <totalSizeCap>${LOG_TOTAL_SIZE_CAP}</totalSizeCap>
         </rollingPolicy>
         <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <includeMdcKeyName>traceId</includeMdcKeyName>
             <includeMdcKeyName>searchId</includeMdcKeyName>
             <includeMdcKeyName>origin</includeMdcKeyName>
             <includeMdcKeyName>destination</includeMdcKeyName>

@@ -67,7 +67,9 @@ public class FlightSearchController {
 
             return ResponseEntity.ok(response);
         } finally {
-            MDC.clear();
+            MDC.remove("origin");
+            MDC.remove("destination");
+            MDC.remove("searchId");
         }
     }
 }
