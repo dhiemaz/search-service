@@ -16,6 +16,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class FlightSearchMapperTest {
 
@@ -146,5 +147,37 @@ class FlightSearchMapperTest {
         assertThat(response.getMetadata().getProvidersResponded()).containsExactly("sabre");
         assertThat(response.getMetadata().getSearchExecutionTimeMs()).isEqualTo(150);
         assertThat(response.getMetadata().getWarnings()).containsExactly("Provider 'amadeus' failed");
+    }
+
+    @Test
+    void toCommand_shouldThrowOnInvalidTripType() {
+        PassengerRequest passengers = new PassengerRequest(1, 0, 0);
+        FlightSearchRequest request = new FlightSearchRequest(
+                "JFK", "LAX",
+                LocalDate.of(2026, 6, 15), null,
+                "INVALID_TYPE", passengers, "ECONOMY", null
+        );
+
+        assertThatThrownBy(() -> mapper.toCommand(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tripType")
+                .hasMessageContaining("ONE_WAY")
+                .hasMessageContaining("ROUND_TRIP");
+    }
+
+    @Test
+    void toCommand_shouldThrowOnInvalidCabinClass() {
+        PassengerRequest passengers = new PassengerRequest(1, 0, 0);
+        FlightSearchRequest request = new FlightSearchRequest(
+                "JFK", "LAX",
+                LocalDate.of(2026, 6, 15), null,
+                "ONE_WAY", passengers, "SUPER_FIRST", null
+        );
+
+        assertThatThrownBy(() -> mapper.toCommand(request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid cabinClass")
+                .hasMessageContaining("ECONOMY")
+                .hasMessageContaining("BUSINESS");
     }
 }

@@ -43,6 +43,7 @@ public class FlightSearchService implements FlightSearchUseCase {
         long startTime = System.currentTimeMillis();
 
         validateAirports(command.getOrigin(), command.getDestination());
+        validateTripDates(command);
 
         SearchCriteria criteria = mapToCriteria(command);
 
@@ -127,6 +128,15 @@ public class FlightSearchService implements FlightSearchUseCase {
         }
         if (origin.equalsIgnoreCase(destination)) {
             throw new IllegalArgumentException("Origin and destination must be different");
+        }
+    }
+
+    private void validateTripDates(FlightSearchCommand command) {
+        if (command.getTripType() == TripType.ROUND_TRIP && command.getReturnDate() == null) {
+            throw new IllegalArgumentException("Return date is required for round-trip searches");
+        }
+        if (command.getReturnDate() != null && command.getReturnDate().isBefore(command.getDepartureDate())) {
+            throw new IllegalArgumentException("Return date must be on or after departure date");
         }
     }
 

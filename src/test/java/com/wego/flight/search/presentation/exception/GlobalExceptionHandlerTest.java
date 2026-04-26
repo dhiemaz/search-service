@@ -5,11 +5,17 @@ import org.junit.jupiter.api.Test;
 import com.wego.flight.search.presentation.request.FlightSearchRequest;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.BindingResult;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -69,6 +75,43 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getBody()).containsEntry("status", 500);
         assertThat(response.getBody()).containsEntry("error", "Internal Server Error");
         assertThat(response.getBody()).containsEntry("message", "An unexpected error occurred");
+    }
+
+    @Test
+    void handleUnreadableMessage_shouldReturnBadRequest() {
+        MockHttpInputMessage inputMessage = new MockHttpInputMessage("bad".getBytes(StandardCharsets.UTF_8));
+        HttpMessageNotReadableException ex = new HttpMessageNotReadableException(
+                "JSON parse error", new RuntimeException("Unexpected character"), inputMessage);
+
+        ResponseEntity<Map<String, Object>> response = handler.handleUnreadableMessage(ex);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody()).containsEntry("status", 400);
+        assertThat(response.getBody()).containsEntry("error", "Malformed Request");
+    }
+
+    @Test
+    void handleUnsupportedMediaType_shouldReturn415() {
+        HttpMediaTypeNotSupportedException ex = new HttpMediaTypeNotSupportedException(
+                MediaType.TEXT_PLAIN, List.of(MediaType.APPLICATION_JSON));
+
+        ResponseEntity<Map<String, Object>> response = handler.handleUnsupportedMediaType(ex);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+        assertThat(response.getBody()).containsEntry("status", 415);
+        assertThat(response.getBody()).containsEntry("error", "Unsupported Media Type");
+    }
+
+    @Test
+    void handleMethodNotAllowed_shouldReturn405() {
+        HttpRequestMethodNotSupportedException ex = new HttpRequestMethodNotSupportedException("GET");
+
+        ResponseEntity<Map<String, Object>> response = handler.handleMethodNotAllowed(ex);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+        assertThat(response.getBody()).containsEntry("status", 405);
+        assertThat(response.getBody()).containsEntry("error", "Method Not Allowed");
+        assertThat((String) response.getBody().get("message")).contains("GET");
     }
 
     @SuppressWarnings("unused")

@@ -207,4 +207,77 @@ class FlightSearchControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Unknown origin airport: JFK"));
     }
+
+    @Test
+    void search_shouldReturn400WhenInvalidTripType() throws Exception {
+        FlightSearchRequest request = validRequest();
+        request.setTripType("BUSINESS_CLASS");
+
+        mockMvc.perform(post("/api/v1/flights/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").exists());
+    }
+
+    @Test
+    void search_shouldReturn400WhenInvalidCabinClass() throws Exception {
+        FlightSearchRequest request = validRequest();
+        request.setCabinClass("SUPER_FIRST");
+
+        mockMvc.perform(post("/api/v1/flights/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").exists());
+    }
+
+    @Test
+    void search_shouldReturn400WhenDepartureDateInPast() throws Exception {
+        FlightSearchRequest request = validRequest();
+        request.setDepartureDate(LocalDate.of(2020, 1, 1));
+
+        mockMvc.perform(post("/api/v1/flights/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void search_shouldReturn400WhenMalformedJson() throws Exception {
+        mockMvc.perform(post("/api/v1/flights/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{invalid json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Malformed Request"));
+    }
+
+    @Test
+    void search_shouldReturn400WhenInvalidDateFormat() throws Exception {
+        mockMvc.perform(post("/api/v1/flights/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                              "origin": "JFK",
+                              "destination": "LAX",
+                              "departureDate": "not-a-date",
+                              "tripType": "ONE_WAY",
+                              "passengers": { "adults": 1 },
+                              "cabinClass": "ECONOMY"
+                            }
+                            """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Malformed Request"));
+    }
+
+    @Test
+    void search_shouldReturn400WhenNegativeMaxStops() throws Exception {
+        FlightSearchRequest request = validRequest();
+        request.setFilters(new FilterRequest(false, -1, null, 20));
+
+        mockMvc.perform(post("/api/v1/flights/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+    }
 }

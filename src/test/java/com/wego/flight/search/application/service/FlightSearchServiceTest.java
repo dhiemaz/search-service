@@ -330,4 +330,44 @@ class FlightSearchServiceTest {
 
         assertThat(result.getMetadata().getSearchExecutionTimeMs()).isGreaterThanOrEqualTo(0);
     }
+
+    @Test
+    void search_shouldThrowWhenRoundTripWithoutReturnDate() {
+        when(airportRepository.existsByIataCode("JFK")).thenReturn(true);
+        when(airportRepository.existsByIataCode("LAX")).thenReturn(true);
+
+        FlightSearchCommand command = FlightSearchCommand.builder()
+                .origin("JFK")
+                .destination("LAX")
+                .departureDate(LocalDate.of(2026, 6, 15))
+                .returnDate(null)
+                .tripType(TripType.ROUND_TRIP)
+                .adults(1)
+                .cabinClass(CabinClass.ECONOMY)
+                .build();
+
+        assertThatThrownBy(() -> service.search(command))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Return date is required for round-trip");
+    }
+
+    @Test
+    void search_shouldThrowWhenReturnDateBeforeDepartureDate() {
+        when(airportRepository.existsByIataCode("JFK")).thenReturn(true);
+        when(airportRepository.existsByIataCode("LAX")).thenReturn(true);
+
+        FlightSearchCommand command = FlightSearchCommand.builder()
+                .origin("JFK")
+                .destination("LAX")
+                .departureDate(LocalDate.of(2026, 6, 15))
+                .returnDate(LocalDate.of(2026, 6, 10))
+                .tripType(TripType.ROUND_TRIP)
+                .adults(1)
+                .cabinClass(CabinClass.ECONOMY)
+                .build();
+
+        assertThatThrownBy(() -> service.search(command))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Return date must be on or after departure date");
+    }
 }

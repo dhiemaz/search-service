@@ -6,8 +6,9 @@ import com.wego.flight.search.presentation.request.FlightSearchRequest;
 import com.wego.flight.search.presentation.response.*;
 import org.springframework.stereotype.Component;
 
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Component
 public class FlightSearchMapper {
@@ -19,16 +20,30 @@ public class FlightSearchMapper {
                 .destination(request.getDestination().toUpperCase())
                 .departureDate(request.getDepartureDate())
                 .returnDate(request.getReturnDate())
-                .tripType(TripType.valueOf(request.getTripType().toUpperCase()))
+                .tripType(parseEnum(TripType.class, request.getTripType(), "tripType"))
                 .adults(request.getPassengers().getAdults())
                 .children(request.getPassengers().getChildren())
                 .infants(request.getPassengers().getInfants())
-                .cabinClass(CabinClass.valueOf(request.getCabinClass().toUpperCase()))
+                .cabinClass(parseEnum(CabinClass.class, request.getCabinClass(), "cabinClass"))
                 .directOnly(request.getFilters() != null && request.getFilters().isDirectOnly())
                 .maxStops(request.getFilters() != null ? request.getFilters().getMaxStops() : null)
                 .preferredAirlines(request.getFilters() != null ? request.getFilters().getPreferredAirlines() : null)
                 .maxResults(request.getFilters() != null ? request.getFilters().getMaxResults() : 20)
                 .build();
+    }
+
+    // Convert string to enum with a user-friendly error message listing valid values,
+    // instead of exposing the raw IllegalArgumentException from Enum.valueOf()
+    private <T extends Enum<T>> T parseEnum(Class<T> enumClass, String value, String fieldName) {
+        try {
+            return Enum.valueOf(enumClass, value.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            String validValues = Arrays.stream(enumClass.getEnumConstants())
+                    .map(Enum::name)
+                    .collect(Collectors.joining(", "));
+            throw new IllegalArgumentException(
+                    "Invalid " + fieldName + ": '" + value + "'. Valid values: " + validValues);
+        }
     }
 
     public FlightSearchResponse toResponse(SearchResult result) {

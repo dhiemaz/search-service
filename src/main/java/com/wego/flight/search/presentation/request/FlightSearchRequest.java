@@ -1,6 +1,7 @@
 package com.wego.flight.search.presentation.request;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.FutureOrPresent;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -26,6 +27,7 @@ public class FlightSearchRequest {
     private String destination;
 
     @NotNull(message = "Departure date is required")
+    @FutureOrPresent(message = "Departure date must be today or in the future")
     private LocalDate departureDate;
 
     private LocalDate returnDate;
@@ -40,5 +42,6 @@ public class FlightSearchRequest {
     @NotNull(message = "Cabin class is required")
     private String cabinClass;
 
+    @Valid
     private FilterRequest filters;
 }
