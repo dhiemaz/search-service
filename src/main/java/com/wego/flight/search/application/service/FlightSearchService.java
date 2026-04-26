@@ -25,10 +25,15 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 public class FlightSearchService implements FlightSearchUseCase {
 
     private static final long PROVIDER_TIMEOUT_MS = 5000;
+
+    // Ranking weights: price matters most to budget-conscious travelers, but duration
+    // and stops significantly affect travel experience. 40/30/30 balances value vs comfort.
     private static final double PRICE_WEIGHT = 0.40;
     private static final double DURATION_WEIGHT = 0.30;
     private static final double STOPS_WEIGHT = 0.30;
 
+    // Spring auto-injects all FlightSearchProviderPort beans — adding a new provider
+    // adapter is zero-change here, just register it as a @Component
     private final List<FlightSearchProviderPort> providers;
     private final AirportRepository airportRepository;
     private final ExecutorService executorService = Executors.newFixedThreadPool(4);
@@ -51,6 +56,10 @@ public class FlightSearchService implements FlightSearchUseCase {
         List<FlightOption> allOptions = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
 
+        // Fan out to all providers concurrently. Each provider gets its own timeout
+        // so a slow/dead provider doesn't block results from healthy ones.
+        // Failures are captured as warnings, not exceptions — partial results are
+        // better than no results in a search aggregator.
         List<CompletableFuture<ProviderResult>> futures = providers.stream()
                 .map(provider -> CompletableFuture.supplyAsync(
                         () -> queryProvider(provider, criteria), executorService
@@ -168,6 +177,10 @@ public class FlightSearchService implements FlightSearchUseCase {
                 .collect(Collectors.toList());
     }
 
+    // Ranking uses min-max normalization: each dimension (price, duration, stops) is
+    // scaled to 0.0–1.0 relative to the current result set. This means scores are
+    // comparable within a single search but not across different searches.
+    // Inverted (1.0 - normalized) so that lower price/duration/stops = higher score.
     private void calculateRankingScores(List<FlightOption> options) {
         if (options.isEmpty()) return;
 
@@ -198,12 +211,14 @@ public class FlightSearchService implements FlightSearchUseCase {
             double durationScore = 1.0 - (double) totalDuration / maxDuration;
 
             int stops = option.getSegments().size() - 1;
+            // All direct flights: everyone gets perfect stops score
             double stopsScore = maxStops == 0 ? 1.0 : 1.0 - (double) stops / maxStops;
 
             double score = (PRICE_WEIGHT * priceScore)
                     + (DURATION_WEIGHT * durationScore)
                     + (STOPS_WEIGHT * stopsScore);
 
+            // Round to 2 decimals to avoid floating-point noise in API responses
             option.setRankingScore(Math.round(score * 100.0) / 100.0);
         }
     }

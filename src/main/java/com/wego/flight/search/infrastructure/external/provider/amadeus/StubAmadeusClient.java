@@ -29,6 +29,8 @@ public class StubAmadeusClient implements AmadeusClient {
     private final int minLatencyMs;
     private final int maxLatencyMs;
 
+    // Default constructor uses a fixed seed for reproducible results in development.
+    // The 4-arg constructor allows tests to disable latency/failures and control randomness.
     public StubAmadeusClient() {
         this(new Random(42), 0.05, 100, 500);
     }

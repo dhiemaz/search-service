@@ -10,6 +10,9 @@ import org.springframework.context.annotation.Configuration;
 
 import java.util.concurrent.TimeUnit;
 
+// Caffeine (in-memory) is sufficient here because airport/airline master data is small
+// (< 100 rows), static, and identical across app instances. No need for a distributed
+// cache like Valkey/Redis until we scale to multiple instances with shared mutable state.
 @Configuration
 @EnableCaching
 public class CacheConfig {

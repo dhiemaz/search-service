@@ -83,10 +83,12 @@ public class AmadeusProviderAdapter implements FlightSearchProviderPort {
     private PricingInfo mapToPricing(AmadeusFlightOffer offer) {
         AmadeusPrice price = offer.getPrice();
 
+        // Amadeus returns one entry per individual traveler (e.g., 2 adults = 2 entries).
+        // Our domain model groups by type (e.g., ADULT x2). We deduplicate by type and
+        // count occurrences, since Amadeus doesn't provide a grouped count field.
         List<PassengerPricing> breakdown = new ArrayList<>();
         for (AmadeusTravelerPricing tp : offer.getTravelerPricings()) {
             String type = mapTravelerType(tp.getTravelerType());
-            // Group by type: find existing or add new
             boolean found = false;
             for (PassengerPricing existing : breakdown) {
                 if (existing.getType().equals(type)) {
@@ -118,6 +120,9 @@ public class AmadeusProviderAdapter implements FlightSearchProviderPort {
                 .build();
     }
 
+    // Amadeus distinguishes SEATED_INFANT (own seat) from HELD_INFANT (on lap).
+    // Our domain model treats both as INFANT since pricing aggregation doesn't
+    // need the seating distinction.
     private String mapTravelerType(String amadeusType) {
         return switch (amadeusType) {
             case "ADULT" -> "ADULT";

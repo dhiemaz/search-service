@@ -54,6 +54,8 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(body);
     }
 
+    // Catch-all: hide internal details from the client (security) but log the full
+    // stack trace for debugging. Never expose exception messages to end users.
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGeneral(Exception ex) {
         log.error("Unexpected error",

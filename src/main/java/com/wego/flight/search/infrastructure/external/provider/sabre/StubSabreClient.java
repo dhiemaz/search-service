@@ -29,6 +29,8 @@ public class StubSabreClient implements SabreClient {
     private final int minLatencyMs;
     private final int maxLatencyMs;
 
+    // Different seed (84) from Amadeus stub (42) so both providers generate
+    // distinct flight data when running simultaneously.
     public StubSabreClient() {
         this(new Random(84), 0.05, 150, 600);
     }

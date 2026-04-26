@@ -13,6 +13,7 @@ import java.util.List;
 public class FlightSearchMapper {
 
     public FlightSearchCommand toCommand(FlightSearchRequest request) {
+        // Uppercase IATA codes to normalize input — "jfk" and "JFK" should match the same airport
         return FlightSearchCommand.builder()
                 .origin(request.getOrigin().toUpperCase())
                 .destination(request.getDestination().toUpperCase())
@@ -84,7 +85,7 @@ public class FlightSearchMapper {
                 .arrivalAirport(segment.getArrivalAirport())
                 .departureTime(segment.getDepartureTime())
                 .arrivalTime(segment.getArrivalTime())
-                .duration(segment.getDuration().toString())
+                .duration(segment.getDuration().toString()) // ISO-8601 duration (e.g., "PT5H30M") for machine parsing
                 .aircraftType(segment.getAircraftType())
                 .build();
     }

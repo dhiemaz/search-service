@@ -13,6 +13,8 @@ public class AppConfig {
     public ObjectMapper objectMapper() {
         ObjectMapper mapper = new ObjectMapper();
         mapper.registerModule(new JavaTimeModule());
+        // Serialize dates as ISO-8601 strings ("2026-06-15T08:00:00") instead of
+        // numeric timestamps (1750003200000) for human-readable API responses
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         mapper.disable(SerializationFeature.WRITE_DURATIONS_AS_TIMESTAMPS);
         return mapper;

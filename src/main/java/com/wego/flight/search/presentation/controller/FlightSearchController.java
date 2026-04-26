@@ -67,6 +67,9 @@ public class FlightSearchController {
 
             return ResponseEntity.ok(response);
         } finally {
+            // Clean up controller-scoped MDC keys only. TraceIdFilter manages its own
+            // traceId cleanup — don't call MDC.clear() or it removes the trace ID
+            // before the filter can write the response header.
             MDC.remove("origin");
             MDC.remove("destination");
             MDC.remove("searchId");
