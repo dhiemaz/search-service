@@ -140,6 +140,18 @@ HTTP Response
 
 Key architectural and technology choices made during development, with rationale.
 
+| # | Decision | Key Rationale |
+|---|---|---|
+| 1 | Clean Architecture (Hexagonal) | Decouple business logic from provider API shapes |
+| 2 | Concurrent provider querying | Latency = max(providers), not sum(providers) |
+| 3 | Stub clients over mocks | Exercise full adapter mapping without paid API credentials |
+| 4 | Composite ranking (40/30/30) | Users want best value, not just cheapest |
+| 5 | Caffeine over Valkey | 16 static rows don't need a distributed cache |
+| 6 | Structured JSON logging | Machine-parseable for log aggregation tools |
+| 7 | Trace ID at servlet filter | Covers all responses including errors and 404s |
+| 8 | OWASP in Docker build | Catch vulnerable deps before image is pushed |
+| 9 | Multi-stage Docker build (5 stages) | Layer caching + minimal runtime image |
+
 ### 1. Clean Architecture (Hexagonal / Ports & Adapters)
 
 **Decision:** Organize the codebase into domain, application, infrastructure, and presentation layers with strict dependency rules — inner layers never depend on outer layers.
@@ -789,16 +801,13 @@ Short, specific prompts with clear constraints produced better results than vagu
 ### Evaluating & Refining AI Suggestions
 
 Not everything was accepted as-is. Key refinements I made:
+1. **Downgraded log level from DEBUG to INFO:** Claude defaulted to `DEBUG` level for the app logger. I corrected this because in production you don't want debug noise — only `INFO` and `ERROR` should be captured.
 
-1. **Removed Co-Authored-By:** Claude's default behavior adds a co-author trailer to every commit. I told it to stop — my commits, my authorship.
+2. **Questioned dependency choices:** Rather than blindly accepting `logstash-logback-encoder`, I asked Claude to justify it against alternatives and check for vulnerabilities. This is a general principle — AI suggestions are proposals, not decisions.
 
-2. **Downgraded log level from DEBUG to INFO:** Claude defaulted to `DEBUG` level for the app logger. I corrected this because in production you don't want debug noise — only `INFO` and `ERROR` should be captured.
+3. add **Guided the Docker build pipeline:** When I asked to add vulnerability checks, Claude added the OWASP dependency-check as a new stage between test and build in the Dockerfile. The pipeline went from 4 stages (deps, test, build, runtime) to 5 stages (deps, test, **security**, build, runtime) — I reviewed the stage ordering to ensure the build still fails fast on test failures before spending time on the slower CVE scan.
 
-3. **Questioned dependency choices:** Rather than blindly accepting `logstash-logback-encoder`, I asked Claude to justify it against alternatives and check for vulnerabilities. This is a general principle — AI suggestions are proposals, not decisions.
-
-4. **Guided the Docker build pipeline:** When I asked to add vulnerability checks, Claude added the OWASP dependency-check as a new stage between test and build in the Dockerfile. The pipeline went from 4 stages (deps, test, build, runtime) to 5 stages (deps, test, **security**, build, runtime) — I reviewed the stage ordering to ensure the build still fails fast on test failures before spending time on the slower CVE scan.
-
-5. **Chose Caffeine over Valkey for caching:** When I asked "do we need caches here?", Claude correctly identified that only airport/airline master data (16 static rows) benefits from caching — not flight search results which are real-time and volatile. When I asked about Valkey (Redis fork), Claude laid out a clear comparison: Valkey adds an extra container, network hops, and failure modes for data that fits in a few hundred bytes of JVM heap. The recommendation was Caffeine now, Valkey later if we scale to multiple instances or need shared state. I also pushed to make the TTL and max-size configurable via environment variables rather than hardcoded — because defaults that can't be changed without redeployment are a common operational pain point.
+4. **Chose Caffeine over Valkey for caching:** When I asked "do we need caches here?", Claude correctly identified that only airport/airline master data (16 static rows) benefits from caching — not flight search results which are real-time and volatile. When I asked about Valkey (Redis fork), Claude laid out a clear comparison: Valkey adds an extra container, network hops, and failure modes for data that fits in a few hundred bytes of JVM heap. The recommendation was Caffeine now, Valkey later if we scale to multiple instances or need shared state. I also pushed to make the TTL and max-size configurable via environment variables rather than hardcoded — because defaults that can't be changed without redeployment are a common operational pain point.
 
 ### Limitations Encountered
 
