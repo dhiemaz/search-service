@@ -15,6 +15,7 @@ A flight search aggregation API that queries multiple GDS (Global Distribution S
 - [Swagger / OpenAPI](#swagger--openapi)
 - [API Reference](#api-reference)
 - [Sample Request & Response](#sample-request--response)
+- [AI Tool Usage](#ai-tool-usage)
 
 ---
 
@@ -642,3 +643,91 @@ curl -X POST http://localhost:8080/api/v1/flights/search \
   "message": "Unknown origin airport: XXX"
 }
 ```
+
+---
+
+## AI Tool Usage
+
+This project was built with **Claude Code** (Anthropic's CLI agent) as a pair-programming partner. Below is an honest account of how AI was used, what worked well, what didn't, and how I steered the process.
+
+### Tool & Model
+
+- **Tool:** Claude Code (CLI), running Claude Opus as the backing model
+- **Usage pattern:** Conversational — I described what I wanted at a high level, reviewed what was generated, then iterated with corrections and follow-up prompts
+
+### Effective Prompts & Techniques
+
+**1. Architecture-first, code-second**
+
+Rather than asking "build me a flight search service," I started with structural decisions and let the code follow naturally:
+
+> *"Create a Spring Boot flight search service using Clean Architecture (Hexagonal). Domain layer with pure models, application layer with ports and services, infrastructure layer with JPA persistence and external provider adapters, presentation layer with REST controller."*
+
+This worked well because giving the AI the architectural pattern upfront meant every generated class landed in the right package and followed the right dependency direction. Without this, AI tends to produce flat/anemic structures.
+
+**2. Incremental commits as checkpoints**
+
+> *"I want to reset this project from scratch. If you can create git commit log for this project from the beginning to the end, that's good."*
+
+I asked Claude to rebuild the entire project layer-by-layer with a commit at each logical step. This produced a clean 12-commit history that tells a story: project skeleton, domain models, application layer, persistence, config, Amadeus provider, Sabre provider, presentation layer, database migration, tests, Docker, documentation. Each commit is self-contained and reviewable.
+
+**3. Asking "why" before accepting suggestions**
+
+When Claude suggested `logstash-logback-encoder` for structured logging, instead of accepting blindly I asked:
+
+> *"Is logstash-logback-encoder better than Log4j or SLF4J?"*
+
+This surfaced an important clarification — SLF4J is the facade (already in use), Logback is the implementation (already included by Spring Boot), and logstash-logback-encoder is just a JSON formatter plugin. Understanding the layering helped me make an informed decision rather than cargo-culting a dependency.
+
+**4. Security-conscious follow-up**
+
+> *"How about vulnerabilities?"*
+
+Before adding any dependency, I asked Claude to research its CVE history. This revealed that logstash-logback-encoder has zero direct CVEs, while Log4j2 had the infamous Log4Shell (CVE-2021-44228, CVSS 10.0). The comparison gave me confidence in the choice and is a habit I'd apply to any dependency decision.
+
+**5. Specific, constraint-driven requests**
+
+> *"Add structured logging (JSON). Logger can either output to console or to file with rolling log."*
+
+> *"Use INFO not DEBUG, so only INFO and ERROR will be captured."*
+
+> *"Add trace-id in the log and return it as header in the response."*
+
+Short, specific prompts with clear constraints produced better results than vague ones. Each prompt maps to a single concern — the AI doesn't have to guess priorities.
+
+### How AI Helped Solve Specific Challenges
+
+| Challenge | How AI Helped |
+|---|---|
+| **Stub client design** | Generated realistic Amadeus/Sabre stub implementations with configurable latency, failure rates, cabin class multipliers, and distinct carrier/hub data per provider — simulating real GDS API behavior without access to actual APIs |
+| **Provider DTO mapping** | Produced the tedious but critical mapping code between provider-specific DTOs (Amadeus's traveler-level pricing vs Sabre's fare-based pricing) and unified domain models, including passenger type code translation (ADULT/CHILD/SEATED_INFANT vs ADT/CNN/INF) |
+| **71 unit tests** | Generated comprehensive test coverage across all layers in a single pass — testing happy paths, edge cases (unknown airports, same origin-destination), filtering logic, ranking algorithm bounds, provider failure handling, and MockMvc controller validation |
+| **Logback configuration** | Produced a multi-profile logback-spring.xml with four output modes (JSON console, JSON rolling file, both, plain text) and MDC-based structured fields — would have taken significant trial-and-error to get right manually |
+| **Trace ID propagation** | Implemented a servlet filter approach (rather than interceptor) ensuring trace ID appears in all responses including error responses, with MDC integration so every log line includes it automatically |
+
+### Evaluating & Refining AI Suggestions
+
+Not everything was accepted as-is. Key refinements I made:
+
+1. **Removed Co-Authored-By:** Claude's default behavior adds a co-author trailer to every commit. I told it to stop — my commits, my authorship.
+
+2. **Downgraded log level from DEBUG to INFO:** Claude defaulted to `DEBUG` level for the app logger. I corrected this because in production you don't want debug noise — only `INFO` and `ERROR` should be captured.
+
+3. **Questioned dependency choices:** Rather than blindly accepting `logstash-logback-encoder`, I asked Claude to justify it against alternatives and check for vulnerabilities. This is a general principle — AI suggestions are proposals, not decisions.
+
+4. **Guided the Docker build pipeline:** When I asked to add vulnerability checks, Claude added the OWASP dependency-check as a new stage between test and build in the Dockerfile. The pipeline went from 4 stages (deps, test, build, runtime) to 5 stages (deps, test, **security**, build, runtime) — I reviewed the stage ordering to ensure the build still fails fast on test failures before spending time on the slower CVE scan.
+
+### Limitations Encountered
+
+| Limitation | Workaround |
+|---|---|
+| **JDK 26 + Lombok incompatibility** | Claude's initial Lombok version (1.18.34 from Spring Boot parent) failed on JDK 26. After seeing the `ExceptionInInitializerError`, I had Claude pin Lombok to 1.18.38 with explicit annotation processor paths — the AI couldn't have predicted this without hitting the error first |
+| **JDK 26 + Mockito limitations** | Mockito inline mocks cannot mock certain JDK 26 classes (e.g., `MethodArgumentNotValidException`). We worked around this by constructing real instances in tests instead of mocking, which is arguably better practice anyway |
+| **No runtime verification** | AI can generate code and run tests, but it can't click through Swagger UI or verify the actual HTTP response in a browser. I had to start the app locally and test the API manually to confirm everything worked end-to-end |
+| **Verbose by default** | Claude tends to over-explain and add trailing summaries. I had to tell it to be concise. It also defaults to adding docstrings and comments — I prefer code that speaks for itself |
+
+### What I'd Do Differently
+
+- **Start with a failing test:** In hindsight, a TDD approach — writing a controller test first, then building inward — would have been more disciplined than building layer-by-layer. AI is good at making tests pass once you have a failing test to anchor on.
+- **Smaller PRs in practice:** The rebuild-from-scratch approach created a clean git history but isn't how real development works. In a team setting, I'd use AI for focused tasks (implement this adapter, write tests for this service) rather than generating entire layers at once.
+- **More manual code review:** I reviewed all generated code, but some patterns (like the ranking algorithm) I accepted based on reading rather than deriving myself. In production, I'd want to validate the math with concrete examples.
