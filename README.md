@@ -15,6 +15,7 @@ A flight search aggregation API that queries multiple GDS (Global Distribution S
 - [Swagger / OpenAPI](#swagger--openapi)
 - [API Reference](#api-reference)
 - [Sample Request & Response](#sample-request--response)
+- [Design Decisions](#design-decisions)
 - [AI Tool Usage](#ai-tool-usage)
 
 ---
@@ -132,6 +133,86 @@ FlightSearchResponse             (presentation)
     v
 HTTP Response
 ```
+
+---
+
+## Design Decisions
+
+Key architectural and technology choices made during development, with rationale.
+
+### 1. Clean Architecture (Hexagonal / Ports & Adapters)
+
+**Decision:** Organize the codebase into domain, application, infrastructure, and presentation layers with strict dependency rules — inner layers never depend on outer layers.
+
+**Why:** Flight search is inherently multi-provider. The business logic (ranking, filtering, aggregation) must not be coupled to any specific GDS provider's API shape. With ports and adapters, adding a new provider (e.g., Travelport) means implementing one interface — zero changes to business logic or other providers.
+
+**Trade-off:** More files and packages than a flat MVC structure. For a service this size, some might consider it over-engineered. However, the provider adapter pattern has already proven its value — Amadeus and Sabre have completely different response structures, yet the service layer handles them identically.
+
+### 2. Concurrent Provider Querying with Fault Isolation
+
+**Decision:** Use `CompletableFuture` with a fixed thread pool and per-provider timeouts (5 seconds), rather than sequential calls.
+
+**Why:** GDS providers have unpredictable latency (100ms–5s). Sequential querying would mean total latency = sum of all providers. Concurrent querying means total latency = max of all providers. With a 5-second timeout, a slow or dead provider doesn't block the response.
+
+**Trade-off:** Concurrency adds complexity. Thread pool sizing (4 threads) is a baseline — in production this would need tuning based on load testing. The `exceptionally()` handler swallows provider errors as warnings rather than failing the whole search, which is the right trade-off for a search aggregator.
+
+### 3. Stub Clients over Mocks for Provider Simulation
+
+**Decision:** Build full stub implementations (`StubAmadeusClient`, `StubSabreClient`) with realistic behavior — configurable latency, failure rates, cabin class pricing multipliers, distinct carriers/hubs per provider — activated via Spring `@Profile("stub")`.
+
+**Why:** Real GDS APIs require paid credentials and are rate-limited. Mocking at the unit test level doesn't exercise the adapter mapping logic. Stubs that mimic real API response structures (Amadeus's traveler-level pricing vs Sabre's fare-based pricing) validate the full integration path and make the app runnable without external dependencies.
+
+**Trade-off:** Stubs are code that needs maintenance. If the real API response structure changes, stubs drift. The mitigation is that stubs share the same DTO classes that the real client would use.
+
+### 4. Composite Ranking Algorithm (40% Price, 30% Duration, 30% Stops)
+
+**Decision:** Normalize price, duration, and stops to 0–1 scores and combine with fixed weights, rather than sorting by a single dimension.
+
+**Why:** Users don't just want the cheapest flight — they want the best value. A flight that's slightly more expensive but 3 hours shorter and non-stop is often preferable. The weighted score captures this trade-off. Weights are configurable constants, easy to adjust.
+
+**Trade-off:** Fixed weights assume all users have the same priorities. A more sophisticated system would let users set their own weight preferences or use ML-based personalization. For an MVP, fixed weights are a reasonable starting point.
+
+### 5. Caffeine over Valkey (Redis) for Caching
+
+**Decision:** Use Caffeine (in-memory JVM cache) for airport/airline master data, not Valkey/Redis.
+
+**Why:** The cached data is 8 airports + 8 airlines — static reference data that fits in a few hundred bytes. Valkey would add an extra container, network hops (~1-2ms per lookup), connection pool management, and a new failure mode. Caffeine serves the same data in nanoseconds with zero infrastructure.
+
+**Trade-off:** In-memory cache is per-instance — if running multiple app instances, each has its own cache. This is fine for static data (identical across instances). If we later need shared mutable state (rate limiting, session data) or cache flight search results across instances, Valkey becomes the right choice.
+
+**Configurability:** TTL and max-size are externalized as environment variables (`CACHE_TTL_MINUTES`, `CACHE_MAX_SIZE`) to avoid redeployment for tuning.
+
+### 6. Structured JSON Logging with Logstash Encoder
+
+**Decision:** Use `logstash-logback-encoder` for JSON structured logging, with four output profiles (console, file, console-file, plain).
+
+**Why:** JSON logs are machine-parseable — essential for log aggregation tools (ELK, Datadog, CloudWatch). Structured fields (`traceId`, `searchId`, `origin`, `destination`, `executionTimeMs`) enable filtering and alerting without regex parsing. The profile system lets the same image run in different environments — JSON to stdout in Docker, rolling files on VMs, plain text for local development.
+
+**Trade-off:** JSON is harder to read in a terminal. The `plain` profile exists for local development. In production, readability is handled by the log aggregation UI, not the raw output.
+
+### 7. Trace ID at Servlet Filter Level
+
+**Decision:** Implement trace ID as a servlet filter (`TraceIdFilter`) at highest precedence, not as a Spring interceptor or controller concern.
+
+**Why:** A servlet filter runs before Spring's DispatcherServlet. This means the trace ID is present in logs even for requests that fail validation, hit 404, or throw exceptions before reaching the controller. It also returns `X-Trace-Id` in error responses, which interceptors or controller-level logic would miss.
+
+**Trade-off:** The filter accepts an incoming `X-Trace-Id` header for distributed tracing propagation. In a microservice mesh, this enables request correlation across services. If no header is provided, a UUID is generated.
+
+### 8. OWASP Dependency-Check in Docker Build Pipeline
+
+**Decision:** Add a security scan stage in the Dockerfile between test and build, failing the build on CVSS >= 7 (HIGH/CRITICAL).
+
+**Why:** Vulnerabilities in transitive dependencies are invisible during normal development. Catching them at build time — before the image is pushed — prevents deploying known-vulnerable code. The CVSS 7 threshold avoids blocking on low-severity issues while catching anything exploitable.
+
+**Trade-off:** The scan adds build time (~1-3 minutes depending on NVD database freshness). It's placed after tests so test failures still fail fast. The NVD API key is optional but recommended to avoid rate limiting.
+
+### 9. Multi-Stage Docker Build (5 Stages)
+
+**Decision:** `deps` -> `test` -> `security` -> `build` -> `runtime`, with the final image containing only the JRE and the JAR.
+
+**Why:** Each stage serves a specific purpose and enables Docker layer caching. Dependencies are cached by `pom.xml` hash — source code changes don't re-download deps. The runtime image uses `eclipse-temurin:21-jre` (no compiler, no Maven, no source code), minimizing attack surface and image size.
+
+**Trade-off:** More stages mean a longer Dockerfile. The benefit is that `docker build` on source-only changes skips the deps stage entirely, and the final image is as small as possible.
 
 ---
 
